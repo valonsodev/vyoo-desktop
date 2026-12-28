@@ -48,7 +48,13 @@ jobs:
           persist-credentials: false
       # The container's user is not the one that owns the checkout.
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Read the Rust version of rust-toolchain.toml
+        id: rust
+        run: echo "version=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: release

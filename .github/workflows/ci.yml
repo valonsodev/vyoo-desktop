@@ -14,11 +14,13 @@ jobs:
     # FFmpeg, libplacebo and libass as recent as the ones Vyoo is developed with.
     container: archlinux:base-devel
     steps:
-      - name: Install Rust and the native libraries
+      - name: Install rustup and the native libraries
         run: >-
           pacman -Syu --noconfirm --needed
-          git rust ffmpeg libplacebo libass alsa-lib vulkan-headers vulkan-icd-loader fontconfig libxkbcommon
+          git rustup ffmpeg libplacebo libass alsa-lib vulkan-headers vulkan-icd-loader fontconfig libxkbcommon
       - uses: actions/checkout@v7
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: arch
