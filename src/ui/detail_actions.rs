@@ -565,7 +565,7 @@ pub fn SeasonTools(
     let fraction = move || {
         let (done, running, partial) = tally();
         let batch = done + running;
-        (batch > 0).then(|| (done as f64 + partial) / batch as f64)
+        (batch > 0).then_some((done as f64 + partial) / batch as f64)
     };
     let download = move || {
         let api = ctx.api();

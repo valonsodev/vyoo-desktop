@@ -1,0 +1,78 @@
+# Every push to main that has a fix, a feature or a breaking change since the last release becomes
+# a new one: the version comes from the conventional commit messages. The binary is built before
+# anything is tagged, so a build that fails publishes nothing.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Release
+    needs: check
+    runs-on: ubuntu-24.04
+    # The binary runs on systems with this glibc (2.35) or a newer one.
+    container: ubuntu:22.04
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      VYOO_DEPS: /opt/vyoo-deps
+    steps:
+      - name: Install the build tools and the system's libraries
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git pkg-config xz-utils \
+            autoconf automake cmake gperf libtool nasm ninja-build python3-pip \
+            libasound2-dev libdrm-dev libfontconfig-dev libva-dev libvulkan-dev \
+            libxkbcommon-dev zlib1g-dev
+          pip3 install meson==1.9.1 jinja2
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The container's user is not the one that owns the checkout.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: release
+      - uses: actions/cache@v6
+        id: deps
+        with:
+          path: ${{ env.VYOO_DEPS }}
+          key: deps-${{ hashFiles('.github/scripts/build-deps.sh') }}
+      - name: Build FFmpeg, libass and libplacebo
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: .github/scripts/build-deps.sh "$VYOO_DEPS"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - name: Install semantic-release
+        run: |
+          npm install --prefix "$RUNNER_TEMP/sr" --no-audit --no-fund \
+            semantic-release@26 \
+            @semantic-release/changelog@8 \
+            @semantic-release/exec@8 \
+            @semantic-release/git@12 \
+            @semantic-release/github@13 \
+            conventional-changelog-conventionalcommits@10
+      - name: Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: $RUNNER_TEMP/sr/node_modules/.bin/semantic-release

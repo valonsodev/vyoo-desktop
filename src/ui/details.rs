@@ -917,38 +917,6 @@ fn SeasonPicker(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn season_picker_prefers_the_last_watched_season_then_the_first_regular_season() {
-        let season = |season_number| Season {
-            season_number,
-            ..Season::default()
-        };
-        let seasons = [season(0), season(3), season(1)];
-        assert_eq!(initial_season(&seasons, Some(3)), 3);
-        assert_eq!(initial_season(&seasons, Some(0)), 0);
-        assert_eq!(initial_season(&seasons, Some(2)), 1);
-        assert_eq!(initial_season(&seasons, None), 1);
-        assert_eq!(initial_season(&[season(0)], None), 0);
-        assert_eq!(
-            initial_season(
-                &[
-                    Season {
-                        available_count: Some(0),
-                        ..season(1)
-                    },
-                    season(3)
-                ],
-                None
-            ),
-            3
-        );
-    }
-}
-
 #[component]
 fn SeasonEntries(serie: String, season: i64) -> impl IntoView {
     let ctx = use_ctx();
@@ -1091,4 +1059,36 @@ fn EpisodeRow(entry: Entry, changed: UnsyncCallback<()>) -> impl IntoView {
             EntryMenu(entry = entry, place = MenuFor::Episode, watched = watched, changed = changed) { {row} }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn season_picker_prefers_the_last_watched_season_then_the_first_regular_season() {
+        let season = |season_number| Season {
+            season_number,
+            ..Season::default()
+        };
+        let seasons = [season(0), season(3), season(1)];
+        assert_eq!(initial_season(&seasons, Some(3)), 3);
+        assert_eq!(initial_season(&seasons, Some(0)), 0);
+        assert_eq!(initial_season(&seasons, Some(2)), 1);
+        assert_eq!(initial_season(&seasons, None), 1);
+        assert_eq!(initial_season(&[season(0)], None), 0);
+        assert_eq!(
+            initial_season(
+                &[
+                    Season {
+                        available_count: Some(0),
+                        ..season(1)
+                    },
+                    season(3)
+                ],
+                None
+            ),
+            3
+        );
+    }
 }

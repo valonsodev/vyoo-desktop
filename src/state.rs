@@ -558,49 +558,6 @@ pub fn use_ctx() -> Ctx {
     use_local_context::<Ctx>().expect("Ctx is provided at the root")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn recent_searches_are_newest_first_without_repeats() {
-        let recent: Vec<String> = ["sintel", "lain"].map(String::from).to_vec();
-        assert_eq!(with_search(&recent, " Lain "), ["Lain", "sintel"]);
-        assert_eq!(with_search(&recent, "  "), recent);
-        let many = (0..20).fold(Vec::new(), |r, i| with_search(&r, &i.to_string()));
-        assert_eq!(many.len(), RECENT_SEARCHES);
-        assert_eq!(many[0], "19");
-    }
-
-    #[test]
-    fn parses_web_paths() {
-        assert_eq!(
-            Route::from_path("settings"),
-            Some(Route::Settings {
-                tab: SettingsTab::Client
-            })
-        );
-        assert_eq!(
-            Route::from_path("/profiles/zoriya/"),
-            Some(Route::Profile {
-                user: "zoriya".into()
-            })
-        );
-        assert_eq!(
-            Route::from_path("profile"),
-            Some(Route::Profile { user: "me".into() })
-        );
-        let admin = Some(Route::Settings {
-            tab: SettingsTab::Admin,
-        });
-        assert_eq!(Route::from_path("admin/apikeys"), admin);
-        assert_eq!(Route::from_path("admin"), admin);
-        assert_eq!(Route::from_path("library"), Some(Route::Library));
-        assert_eq!(Route::from_path("admin/nope"), None);
-        assert_eq!(Route::from_path("profiles/a/b"), None);
-    }
-}
-
 #[derive(Clone, PartialEq)]
 pub enum Load<T> {
     Loading,
@@ -703,4 +660,47 @@ where
         Ok(value) => Load::Ready(value),
         Err(error) => Load::Failed(ctx.handle_error(&error)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_searches_are_newest_first_without_repeats() {
+        let recent: Vec<String> = ["sintel", "lain"].map(String::from).to_vec();
+        assert_eq!(with_search(&recent, " Lain "), ["Lain", "sintel"]);
+        assert_eq!(with_search(&recent, "  "), recent);
+        let many = (0..20).fold(Vec::new(), |r, i| with_search(&r, &i.to_string()));
+        assert_eq!(many.len(), RECENT_SEARCHES);
+        assert_eq!(many[0], "19");
+    }
+
+    #[test]
+    fn parses_web_paths() {
+        assert_eq!(
+            Route::from_path("settings"),
+            Some(Route::Settings {
+                tab: SettingsTab::Client
+            })
+        );
+        assert_eq!(
+            Route::from_path("/profiles/zoriya/"),
+            Some(Route::Profile {
+                user: "zoriya".into()
+            })
+        );
+        assert_eq!(
+            Route::from_path("profile"),
+            Some(Route::Profile { user: "me".into() })
+        );
+        let admin = Some(Route::Settings {
+            tab: SettingsTab::Admin,
+        });
+        assert_eq!(Route::from_path("admin/apikeys"), admin);
+        assert_eq!(Route::from_path("admin"), admin);
+        assert_eq!(Route::from_path("library"), Some(Route::Library));
+        assert_eq!(Route::from_path("admin/nope"), None);
+        assert_eq!(Route::from_path("profiles/a/b"), None);
+    }
 }

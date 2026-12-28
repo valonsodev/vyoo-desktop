@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Clippy and tests
+    runs-on: ubuntu-24.04
+    # FFmpeg, libplacebo and libass as recent as the ones Vyoo is developed with.
+    container: archlinux:base-devel
+    steps:
+      - name: Install Rust and the native libraries
+        run: >-
+          pacman -Syu --noconfirm --needed
+          git rust ffmpeg libplacebo libass alsa-lib vulkan-headers vulkan-icd-loader fontconfig libxkbcommon
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: arch
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
