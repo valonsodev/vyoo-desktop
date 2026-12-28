@@ -1,0 +1,45 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="Vyoo" height="90">
+  </picture>
+</p>
+
+Vyoo is a native Linux client for [Kyoo](https://github.com/zoriya/kyoo), the self-hosted media server.
+Browse your library and play it with hardware decoding, without a webview or an external player.
+Built in Rust with [zgui](https://github.com/zortax/zgui) and
+[videox](https://github.com/valonsodev/videox).
+
+There is also [Vyoo for Android and Android TV](https://github.com/valonsodev/vyoo-mobile).
+
+![Home](docs/home.webp)
+
+| | |
+| --- | --- |
+| ![Library](docs/library.webp) | ![Series page](docs/show.webp) |
+
+![Player](docs/player.webp)
+
+## Build
+
+You need stable Rust, a C compiler, `pkg-config`, FFmpeg, libass, libplacebo, ALSA and the Vulkan
+headers and loader. On Arch Linux:
+
+```sh
+sudo pacman -S --needed base-devel git rust ffmpeg libplacebo libass alsa-lib \
+    vulkan-headers vulkan-icd-loader fontconfig
+```
+
+Then:
+
+```sh
+git clone https://github.com/valonsodev/vyoo-desktop
+cd vyoo-desktop
+cargo run --release
+```
+
+## License
+
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your option. The bundled Barlow fonts use the
+[OFL](assets/fonts/OFL.txt). The screenshots show [Blender Studio](https://studio.blender.org/films/)
+films, licensed [CC BY](https://creativecommons.org/licenses/by/4.0/).

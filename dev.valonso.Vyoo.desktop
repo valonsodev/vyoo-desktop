@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Vyoo
+Comment=Browse and play media from your Kyoo server
+Exec=vyoo
+Icon=dev.valonso.Vyoo
+Terminal=false
+Categories=AudioVideo;Video;Player;
+StartupWMClass=dev.valonso.Vyoo

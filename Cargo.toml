@@ -1,0 +1,55 @@
+[package]
+name = "vyoo-desktop"
+version = "0.1.0"
+edition = "2024"
+description = "Native desktop client for the Kyoo media server, built on zgui and videox"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "vyoo"
+path = "src/main.rs"
+
+[dependencies]
+videox = { git = "https://github.com/valonsodev/videox", rev = "8921686ddf013836aeb8e66d1403c3a3dcd7e98d" }
+videox-wgpu = { features = ["wgpu30"], git = "https://github.com/valonsodev/videox", rev = "8921686ddf013836aeb8e66d1403c3a3dcd7e98d" }
+zgui = { git = "https://github.com/zortax/zgui", rev = "ee29c7dc66206eb04ba7bcf514058a278c9070ba" }
+zgui-ui = { git = "https://github.com/zortax/zgui", rev = "ee29c7dc66206eb04ba7bcf514058a278c9070ba" }
+zgui-ui-icons = { git = "https://github.com/zortax/zgui", rev = "ee29c7dc66206eb04ba7bcf514058a278c9070ba" }
+zgui-ui-tokens = { git = "https://github.com/zortax/zgui", rev = "ee29c7dc66206eb04ba7bcf514058a278c9070ba" }
+zgui-image = { git = "https://github.com/zortax/zgui", rev = "ee29c7dc66206eb04ba7bcf514058a278c9070ba" }
+zgui-platform = { git = "https://github.com/zortax/zgui", rev = "ee29c7dc66206eb04ba7bcf514058a278c9070ba" }
+zgui-render-wgpu = { git = "https://github.com/zortax/zgui", rev = "ee29c7dc66206eb04ba7bcf514058a278c9070ba" }
+zgui-render-vector-vello = { git = "https://github.com/zortax/zgui", rev = "ee29c7dc66206eb04ba7bcf514058a278c9070ba" }
+anyhow = "1"
+async-channel = "2"
+futures-timer = "3"
+log = "0.4"
+notify = "8.2"
+open = "5"
+percent-encoding = "2"
+pollster = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+toml = "1"
+# Lists the installed font families for the subtitle style; zgui already builds it.
+fontique = "0.11"
+ureq = { version = "2", features = ["json"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+dirs = "6"
+
+[dev-dependencies]
+zgui-testkit-view = { git = "https://github.com/zortax/zgui", rev = "ee29c7dc66206eb04ba7bcf514058a278c9070ba" }
+wgpu = { version = "30", default-features = false, features = ["noop"] }
+zgui-view = { git = "https://github.com/zortax/zgui", rev = "ee29c7dc66206eb04ba7bcf514058a278c9070ba", features = ["stub-backend"] }
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+debug = "line-tables-only"
