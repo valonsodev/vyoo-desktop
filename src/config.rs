@@ -1,5 +1,6 @@
 //! Local client settings and session credentials, kept between runs.
 
+use crate::headers::CustomHeaders;
 use notify::event::{AccessKind, AccessMode};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -54,6 +55,9 @@ pub struct Config {
     /// How text subtitles look on this device.
     #[serde(default, deserialize_with = "crate::subtitle_style::lenient")]
     pub subtitles: crate::subtitle_style::SubtitleLook,
+    /// Extra headers for every request to the server.
+    #[serde(default, skip_serializing_if = "CustomHeaders::is_empty")]
+    pub headers: CustomHeaders,
 }
 
 /// Configurable player step sizes and speed presets, kept under `[player]` in `config.toml`.
@@ -397,6 +401,32 @@ mod tests {
             assert_eq!(config.token.as_deref(), Some("session"));
             assert_eq!(config.playback_mode, PlaybackMode::Auto);
             assert_eq!(config.video_output, VideoOutput::Auto);
+        }
+    }
+
+    #[test]
+    fn custom_headers_load_and_survive_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut config = Config {
+            token: Some("session".into()),
+            ..Config::default()
+        };
+        config.write_to(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("headers"));
+
+        config.headers = CustomHeaders::parse("CF-Access-Client-Id: a.b\nX-Key: \"q\"").unwrap();
+        config.write_to(&path).unwrap();
+        assert_eq!(Config::load_from(dir.path()).headers, config.headers);
+
+        for (headers, expected) in [
+            ("headers = 3", ""),
+            ("[headers]\nX-A = 1\nHost = 'x'\nX-B = 'ok'", "X-B: ok"),
+        ] {
+            std::fs::write(&path, format!("token = 'session'\n{headers}")).unwrap();
+            let config = Config::load_from(dir.path());
+            assert_eq!(config.token.as_deref(), Some("session"));
+            assert_eq!(config.headers.to_string(), expected);
         }
     }
 

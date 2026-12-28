@@ -301,7 +301,7 @@ pub const SHEET: &str = css!(
         border-radius: 3px;
     }
     .search .search__input,
-    .login .zui-input { background-color: var(--vyoo-input-background); }
+    .login .zui-input, .login .zui-textarea { background-color: var(--vyoo-input-background); }
 
     /* What the empty search offers, over the page. */
     .search-panel {

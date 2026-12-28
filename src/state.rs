@@ -3,6 +3,7 @@
 use crate::account::{self, Account};
 use crate::api::{self, Api};
 use crate::config::{Config, PlaybackMode};
+use crate::headers::CustomHeaders;
 use crate::player::Display;
 use std::sync::{Arc, Mutex};
 use videox_wgpu::wgpu30::Output;
@@ -432,11 +433,18 @@ impl Ctx {
         }
     }
 
-    pub fn signed_in(self, server: String, token: Option<String>, username: Option<String>) {
+    pub fn signed_in(
+        self,
+        server: String,
+        headers: CustomHeaders,
+        token: Option<String>,
+        username: Option<String>,
+    ) {
         let api = self.api();
-        api.set_session(&server, token.clone());
+        api.set_session(&server, token.clone(), headers.clone());
         Config::update_or_warn(|config| {
             config.server = Some(server);
+            config.headers = headers;
             config.token = token;
             config.username = username.clone();
         });

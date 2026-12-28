@@ -6,9 +6,11 @@ mod admin;
 mod api;
 mod config;
 mod downloads;
+mod headers;
 mod images;
 mod lang;
 mod player;
+mod proxy;
 mod shortcuts;
 mod state;
 mod subtitle_style;
@@ -156,9 +158,11 @@ fn start_route() -> Option<Route> {
 fn main() -> anyhow::Result<()> {
     let _ = log::set_logger(&Log);
     log::set_max_level(log::LevelFilter::Info);
+    proxy::init();
 
     let config = config::Config::load();
-    let api = api::Api::new(config.server.clone(), config.token.clone());
+    let api = api::Api::new(config.server.clone(), config.token.clone())
+        .with_headers(config.headers.clone());
     zgui::runtime::set_source_loader(Rc::new(images::HttpImages::new(
         api.clone(),
         config.image_disk_cache_bytes(),

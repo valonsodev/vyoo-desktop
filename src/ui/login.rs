@@ -2,6 +2,7 @@
 
 use crate::api::{Api, DeviceLogin, ServerInfo, normalize_server};
 use crate::config::Config;
+use crate::headers::CustomHeaders;
 use crate::state::{Ctx, use_ctx};
 use crate::ui::icons::{ACCOUNT_CIRCLE, KEY, LOGIN, OPEN_IN_NEW, SCREEN};
 use crate::ui::parts::open_url;
@@ -21,14 +22,24 @@ enum Device {
     Waiting(DeviceLogin),
 }
 
+/// A server that answered, and what it allows.
+#[derive(Clone)]
+struct Probed {
+    address: String,
+    headers: CustomHeaders,
+    info: ServerInfo,
+}
+
 #[component]
 pub fn Login() -> impl IntoView {
     let ctx = use_ctx();
     use_window().set_title("Vyoo");
     let config = Config::load();
     let server = RwSignal::new_local(config.server.clone().unwrap_or_default());
-    // The probed address and what it allows, once the first step succeeds.
-    let probed = RwSignal::new(None::<(String, ServerInfo)>);
+    let headers = RwSignal::new_local(config.headers.to_string());
+    let show_headers = RwSignal::new(false);
+    // Set once the first step succeeds.
+    let probed = RwSignal::new(None::<Probed>);
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
 
@@ -48,17 +59,31 @@ pub fn Login() -> impl IntoView {
                 return;
             }
         };
+        let headers = match CustomHeaders::parse(&headers.get_untracked()) {
+            Ok(headers) => headers,
+            Err(problem) => {
+                show_headers.set(true);
+                error.set(Some(problem.to_string()));
+                return;
+            }
+        };
         busy.set(true);
         error.set(None);
         spawn_local(async move {
-            let (address, result) = blocking(move || {
-                let result = Api::new(Some(address.clone()), None).probe(&address);
-                (address, result)
+            let result = blocking(move || {
+                let info = Api::new(Some(address.clone()), None)
+                    .with_headers(headers.clone())
+                    .probe(&address)?;
+                Ok::<_, anyhow::Error>(Probed {
+                    address,
+                    headers,
+                    info,
+                })
             })
             .await;
             busy.set(false);
             match result {
-                Ok(info) => probed.set(Some((address, info))),
+                Ok(server) => probed.set(Some(server)),
                 Err(problem) => error.set(Some(format!("{problem:#}"))),
             }
         });
@@ -71,6 +96,8 @@ pub fn Login() -> impl IntoView {
 
     let server_label = NodeRef::new();
     let server_field = NodeRef::new();
+    let headers_label = NodeRef::new();
+    let headers_field = NodeRef::new();
 
     view! {
         box(class = "login") {
@@ -97,6 +124,25 @@ pub fn Login() -> impl IntoView {
                                     placeholder = "https://kyoo.example.com"
                                 )
                             }
+                            if move || show_headers.get() {
+                                column(
+                                    class = "login__field",
+                                    on:key_down = move |ev| {
+                                        // Enter starts a new line here instead of connecting.
+                                        if ev.key == Key::Named(NamedKey::Enter) {
+                                            ev.stop_propagation();
+                                        }
+                                    }
+                                ) {
+                                    Label(node_ref = headers_label, control = headers_field) {"Custom headers, one per line"}
+                                    Textarea(
+                                        node_ref = headers_field,
+                                        value = headers,
+                                        labelled_by = headers_label,
+                                        placeholder = "CF-Access-Client-Id: …\nCF-Access-Client-Secret: …"
+                                    )
+                                }
+                            }
                             if move || error.get().is_some() {
                                 text(class = "login__error") {{move || error.get().unwrap_or_default()}}
                             }
@@ -112,10 +158,20 @@ pub fn Login() -> impl IntoView {
                                 Icon(icon = LOGIN, size = IconSize::Sm)
                                 text {{move || if busy.get() { "Connecting…" } else { "Continue" }}}
                             }
+                            control(
+                                class = "link-btn",
+                                tabindex = Focus::Sequential,
+                                a11y:role = Role::Button,
+                                a11y:label = move || if show_headers.get() { "Hide custom headers" } else { "Custom headers" },
+                                a11y:expanded = move || show_headers.get(),
+                                on:click = move |_| show_headers.update(|show| *show = !*show)
+                            ) {
+                                text {{move || if show_headers.get() { "Hide custom headers" } else { "Custom headers" }}}
+                            }
                         }
                     }),
-                    Some((address, info)) => AnyView::new(view! {
-                        SignIn(ctx = ctx, address = address, info = info, probed = probed)
+                    Some(server) => AnyView::new(view! {
+                        SignIn(ctx = ctx, server = server, probed = probed)
                     }),
                 }}
             }
@@ -126,10 +182,14 @@ pub fn Login() -> impl IntoView {
 #[component]
 fn SignIn(
     ctx: Ctx,
-    address: String,
-    info: ServerInfo,
-    probed: RwSignal<Option<(String, ServerInfo)>>,
+    server: Probed,
+    probed: RwSignal<Option<Probed>>,
 ) -> impl IntoView {
+    let Probed {
+        address,
+        headers,
+        info,
+    } = server;
     let config = Config::load();
     let username = RwSignal::new_local(config.username.unwrap_or_default());
     let password = RwSignal::new_local(String::new());
@@ -139,6 +199,7 @@ fn SignIn(
     let has_sso = !info.oidc.is_empty();
     let allow_guests = info.allow_guests;
     let address = StoredValue::new(address);
+    let headers = StoredValue::new(headers);
 
     let attempt = StoredValue::new_local(None::<Task>);
     let cancel_attempt = move || {
@@ -156,10 +217,10 @@ fn SignIn(
         error.set(None);
         device.set(Device::Starting);
         let addr = address.get_value();
-        let api = Api::new(Some(addr.clone()), None);
+        let api = Api::new(Some(addr.clone()), None).with_headers(headers.get_value());
         attempt.set_value(Some(spawn_local(async move {
             match device_login(api, device).await {
-                Ok((token, name)) => ctx.signed_in(addr, Some(token), name),
+                Ok((token, name)) => ctx.signed_in(addr, headers.get_value(), Some(token), name),
                 Err(problem) => {
                     device.set(Device::Idle);
                     error.set(Some(format!("{problem:#}")));
@@ -183,7 +244,7 @@ fn SignIn(
         busy.set(true);
         error.set(None);
         let addr = address.get_value();
-        let api = Api::new(Some(addr.clone()), None);
+        let api = Api::new(Some(addr.clone()), None).with_headers(headers.get_value());
         attempt.set_value(Some(spawn_local(async move {
             let result = blocking(move || {
                 let token = api.login(&login, &pass)?;
@@ -194,7 +255,9 @@ fn SignIn(
             .await;
             busy.set(false);
             match result {
-                Ok((token, name)) => ctx.signed_in(addr, Some(token), Some(name)),
+                Ok((token, name)) => {
+                    ctx.signed_in(addr, headers.get_value(), Some(token), Some(name))
+                },
                 Err(problem) => error.set(Some(format!("{problem:#}"))),
             }
         })));
@@ -335,7 +398,7 @@ fn SignIn(
                     a11y:role = Role::Button,
                     on:click = move |_| {
                         cancel_attempt();
-                        ctx.signed_in(address.get_value(), None, None);
+                        ctx.signed_in(address.get_value(), headers.get_value(), None, None);
                     },
                     a11y:label = "Continue as guest"
                 ) {

@@ -4,6 +4,8 @@
 //! token goes out as `Authorization: Bearer`; the gateway exchanges it for a JWT before the
 //! request reaches the API or the transcoder.
 
+use crate::headers::CustomHeaders;
+use crate::proxy::{self, Proxy};
 use anyhow::{Context, Result, bail};
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use serde::de::DeserializeOwned;
@@ -20,7 +22,7 @@ pub(crate) use detail_actions::show_resource;
 pub struct Api(Arc<Inner>);
 
 struct Inner {
-    agent: ureq::Agent,
+    client: Client,
     session: RwLock<Session>,
 }
 
@@ -28,6 +30,51 @@ struct Inner {
 struct Session {
     server: Option<Url>,
     token: Option<String>,
+    headers: CustomHeaders,
+}
+
+impl Session {
+    /// Whether `url` is on the server, and so may get its token and custom headers.
+    fn owns(&self, url: &Url) -> bool {
+        self.server
+            .as_ref()
+            .is_some_and(|server| server.origin() == url.origin())
+    }
+}
+
+/// Connects directly or through the system proxy, depending on the address.
+#[derive(Clone)]
+struct Client {
+    direct: ureq::Agent,
+    proxied: Option<(Proxy, ureq::Agent)>,
+}
+
+impl Client {
+    fn new(proxy: Option<Proxy>) -> Self {
+        let builder = || {
+            ureq::AgentBuilder::new()
+                .timeout_connect(Duration::from_secs(8))
+                .timeout_read(Duration::from_secs(30))
+                // ureq's SameHost policy does not compare ports.
+                .redirects(0)
+                .user_agent(concat!("vyoo-desktop/", env!("CARGO_PKG_VERSION")))
+        };
+        Self {
+            direct: builder().build(),
+            proxied: proxy.and_then(|proxy| {
+                let agent = builder().proxy(proxy.to_ureq()?).build();
+                Some((proxy, agent))
+            }),
+        }
+    }
+
+    fn request(&self, method: &str, url: &Url) -> ureq::Request {
+        let agent = match &self.proxied {
+            Some((proxy, agent)) if proxy.applies_to(url) => agent,
+            _ => &self.direct,
+        };
+        agent.request_url(method, url)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -578,28 +625,28 @@ pub fn with_query(
 
 impl Api {
     pub fn new(server: Option<String>, token: Option<String>) -> Self {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(8))
-            .timeout_read(Duration::from_secs(30))
-            // ureq's SameHost policy does not compare ports.
-            .redirects(0)
-            .user_agent(concat!("vyoo-desktop/", env!("CARGO_PKG_VERSION")))
-            .build();
         Self(Arc::new(Inner {
-            agent,
+            client: Client::new(proxy::system()),
             session: RwLock::new(Session {
                 server: server
                     .as_deref()
                     .and_then(|server| parse_server(server).ok()),
                 token,
+                headers: CustomHeaders::default(),
             }),
         }))
+    }
+
+    /// Sends `headers` with every request to the server.
+    pub fn with_headers(self, headers: CustomHeaders) -> Self {
+        self.0.session.write().unwrap().headers = headers;
+        self
     }
 
     /// Locks a request to the server and login that initiated it.
     pub fn snapshot(&self) -> Self {
         Self(Arc::new(Inner {
-            agent: self.0.agent.clone(),
+            client: self.0.client.clone(),
             session: RwLock::new(self.0.session.read().unwrap().clone()),
         }))
     }
@@ -609,10 +656,11 @@ impl Api {
         session == *snapshot.0.session.read().unwrap()
     }
 
-    pub fn set_session(&self, server: &str, token: Option<String>) {
+    pub fn set_session(&self, server: &str, token: Option<String>, headers: CustomHeaders) {
         *self.0.session.write().unwrap() = Session {
             server: parse_server(server).ok(),
             token,
+            headers,
         };
     }
 
@@ -625,8 +673,12 @@ impl Api {
     }
 
     pub fn ffmpeg_headers(&self) -> Result<videox::Headers> {
+        let session = self.0.session.read().unwrap();
         let mut headers = videox::Headers::new();
-        if let Some(token) = self.token() {
+        for (name, value) in session.headers.iter() {
+            headers.insert(name, value)?;
+        }
+        if let Some(token) = &session.token {
             headers.insert("Authorization", format!("Bearer {token}"))?;
         }
         Ok(headers)
@@ -652,26 +704,37 @@ impl Api {
         let session = self.0.session.read().unwrap();
         let url = resolve_url(session.server.as_ref(), path)?;
         let mut req = self
-            .0
-            .agent
-            .request_url(method, &url)
+            .bare_request(&session, method, &url)
             .set("Accept-Language", "en, *");
         if let Some(t) = &session.token
-            && session
-                .server
-                .as_ref()
-                .is_some_and(|server| server.origin() == url.origin())
+            && session.owns(&url)
         {
             req = req.set("Authorization", &format!("Bearer {t}"));
         }
         Ok(req)
     }
 
+    /// A request without the session token, for signing in.
+    fn signed_out_request(&self, method: &str, url: &Url) -> ureq::Request {
+        self.bare_request(&self.0.session.read().unwrap(), method, url)
+    }
+
+    fn bare_request(&self, session: &Session, method: &str, url: &Url) -> ureq::Request {
+        let mut req = self.0.client.request(method, url);
+        if session.owns(url) {
+            for (name, value) in session.headers.iter() {
+                req = req.set(name, value);
+            }
+        }
+        req
+    }
+
     fn call(&self, req: ureq::Request, body: Option<serde_json::Value>) -> Result<ureq::Response> {
         let mut response = self.send_request(req.clone(), body)?;
         let mut req = req;
         // Kyoo redirects media requests from the API to the transcoder. Keep the token
-        // across redirects within the same origin and strip it as soon as the origin changes.
+        // and custom headers across redirects within the same origin, and drop them as soon as the
+        // origin changes.
         for _ in 0..5 {
             let method = match (response.status(), req.method()) {
                 (301..=303, method @ ("GET" | "HEAD")) => method,
@@ -685,13 +748,17 @@ impl Api {
             let current = Url::parse(req.url())?;
             let next = check_http_url(current.join(location)?)?;
             let same_origin = current.origin() == next.origin();
-            let mut redirected = self.0.agent.request_url(method, &next);
+            let mut redirected = self.0.client.request(method, &next);
             for name in req.header_names() {
-                if matches!(
-                    name.to_ascii_lowercase().as_str(),
-                    "content-length" | "content-type" | "cookie"
-                ) || (!same_origin && name.eq_ignore_ascii_case("authorization"))
-                {
+                let keep = if same_origin {
+                    !matches!(
+                        name.to_ascii_lowercase().as_str(),
+                        "content-length" | "content-type"
+                    )
+                } else {
+                    name.eq_ignore_ascii_case("accept-language")
+                };
+                if !keep {
                     continue;
                 }
                 if let Some(value) = req.header(&name) {
@@ -756,7 +823,7 @@ impl Api {
         let server_url = parse_server(server)?;
         let url = resolve_url(Some(&server_url), "/auth/info")?;
         let res = self
-            .call(self.0.agent.request_url("GET", &url), None)
+            .call(self.signed_out_request("GET", &url), None)
             .map_err(|e| anyhow::anyhow!("Could not reach a Kyoo server at {server} ({e})"))?;
         res.into_json()
             .map_err(|_| anyhow::anyhow!("{server} does not look like a Kyoo server"))
@@ -765,7 +832,7 @@ impl Api {
     /// Starts a login that a signed-in user approves from another device.
     pub fn start_device_login(&self) -> Result<DeviceLogin> {
         let url = self.resolve(&with_query("/auth/device", [("device", device_name())]))?;
-        let res = self.call(self.0.agent.request_url("POST", &url), None)?;
+        let res = self.call(self.signed_out_request("POST", &url), None)?;
         Ok(res.into_json()?)
     }
 
@@ -776,7 +843,7 @@ impl Api {
             token: String,
         }
         let url = self.resolve(&with_query("/auth/device", [("device", device_name())]))?;
-        let req = self.0.agent.request_url("DELETE", &url);
+        let req = self.signed_out_request("DELETE", &url);
         match self.call(req, Some(serde_json::json!({ "deviceCode": device_code }))) {
             Ok(res) => Ok(Some(res.into_json::<Session>()?.token)),
             Err(e)
@@ -802,7 +869,7 @@ impl Api {
             token: String,
         }
         let url = self.resolve(&with_query("/auth/sessions", [("device", device_name())]))?;
-        let req = self.0.agent.request_url("POST", &url);
+        let req = self.signed_out_request("POST", &url);
         let res = self.call(
             req,
             Some(serde_json::json!({ "login": login, "password": password })),
@@ -1156,7 +1223,7 @@ mod tests {
     }
 
     #[test]
-    fn strips_authorization_when_a_redirect_changes_ports() {
+    fn strips_secrets_when_a_redirect_changes_ports() {
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpListener;
 
@@ -1188,6 +1255,8 @@ mod tests {
                     .iter()
                     .any(|line| line.eq_ignore_ascii_case("Authorization: Bearer token"))
             );
+            assert!(initial.iter().any(|line| line == "X-Key: secret"));
+            assert!(!final_headers.iter().any(|line| line.contains("secret")));
             assert!(
                 !final_headers
                     .iter()
@@ -1195,9 +1264,54 @@ mod tests {
             );
         });
 
-        let api = Api::new(Some(server_url), Some("token".into()));
+        let api = Api::new(Some(server_url), Some("token".into()))
+            .with_headers(CustomHeaders::parse("X-Key: secret").unwrap());
         assert_eq!(api.fetch_bytes("/media").unwrap(), b"ok");
         responder.join().unwrap();
+    }
+
+    #[test]
+    fn sends_custom_headers_only_to_the_configured_origin() {
+        let api = Api::new(Some("https://kyoo.lan/media".into()), None)
+            .with_headers(CustomHeaders::parse("X-Key: secret").unwrap());
+        let server = Url::parse("https://kyoo.lan/media/auth/info").unwrap();
+        let other = Url::parse("https://cdn.lan/image").unwrap();
+        for (url, expected) in [(&server, Some("secret")), (&other, None)] {
+            let request = api.request("GET", url.as_str()).unwrap();
+            assert_eq!(request.header("X-Key"), expected);
+            let request = api.signed_out_request("GET", url);
+            assert_eq!(request.header("X-Key"), expected);
+        }
+        let headers = api.ffmpeg_headers().unwrap();
+        assert_eq!(headers.names().collect::<Vec<_>>(), ["X-Key"]);
+    }
+
+    #[test]
+    fn requests_go_through_the_proxy_unless_bypassed() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let responder = std::thread::spawn(move || {
+            [(); 2].map(|()| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(&stream).lines().map(Result::unwrap);
+                let first = lines.next().unwrap();
+                lines.take_while(|line| !line.is_empty()).for_each(drop);
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                    .unwrap();
+                first
+            })
+        });
+        let client = Client::new(Some(Proxy::new(&address, "127.0.0.1")));
+        for url in ["http://kyoo.invalid/a", &format!("{address}/b")] {
+            client.request("GET", &Url::parse(url).unwrap()).call().unwrap();
+        }
+        assert_eq!(
+            responder.join().unwrap(),
+            ["GET http://kyoo.invalid/a HTTP/1.1", "GET /b HTTP/1.1"]
+        );
     }
 
     #[test]
@@ -1205,7 +1319,11 @@ mod tests {
         let api = Api::new(Some("https://kyoo.lan".into()), Some("old".into()));
         let snapshot = api.snapshot();
         assert!(api.same_session(&snapshot));
-        api.set_session("https://other.lan", Some("new".into()));
+        api.set_session(
+            "https://other.lan",
+            Some("new".into()),
+            CustomHeaders::default(),
+        );
         assert!(!api.same_session(&snapshot));
         let request = snapshot.request("GET", "/auth/users/me").unwrap();
         assert_eq!(request.url(), "https://kyoo.lan/auth/users/me");
